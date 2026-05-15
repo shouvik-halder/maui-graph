@@ -59,8 +59,9 @@ public class RunCommand
 
                 var task4 = ctx.AddTask("[green]Building graph[/]");
                 var projectDeps = new ProjectReferenceParser().ParseProjectReferences(solutionPath);
+                var allProjectNames = GetProjectNamesFromSln(solutionPath);
                 var builder = new GraphBuilder();
-                solutionGraph = builder.Build(types, projectDeps);
+                solutionGraph = builder.Build(types, projectDeps, allProjectNames);
                 var clusterEngine = new ClusterEngine();
                 var clusters = clusterEngine.Cluster(types);
                 solutionGraph.Clusters.Clear();
@@ -153,6 +154,30 @@ public class RunCommand
         AnsiConsole.WriteLine();
         AnsiConsole.MarkupLine($"[bold green]✓ Report written to[/] [blue]{reportPath}[/]");
         AnsiConsole.MarkupLine($"[bold green]✓ Copilot context written to[/] [blue].github/copilot-instructions.md[/]");
+    }
+
+    /// <summary>
+    /// Reads the authoritative project name list directly from the .sln file.
+    /// </summary>
+    private static List<string> GetProjectNamesFromSln(string solutionPath)
+    {
+        var names = new List<string>();
+        try
+        {
+            foreach (var line in File.ReadAllLines(solutionPath))
+            {
+                if (!line.TrimStart().StartsWith("Project(")) continue;
+                var match = System.Text.RegularExpressions.Regex.Match(
+                    line,
+                    @"Project\(""[^""]+""\)\s*=\s*""([^""]+)"",\s*""([^""]+)""");
+                if (!match.Success) continue;
+                var relativePath = match.Groups[2].Value.Trim();
+                if (relativePath.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
+                    names.Add(match.Groups[1].Value.Trim());
+            }
+        }
+        catch { /* non-fatal */ }
+        return names;
     }
 }
 

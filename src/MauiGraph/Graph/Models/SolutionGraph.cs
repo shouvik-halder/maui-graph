@@ -7,6 +7,12 @@ namespace MauiGraph.Graph;
 /// </summary>
 public class SolutionGraph
 {
+    /// <summary>
+    /// Authoritative list of all project names read from the .sln file.
+    /// Use this for project counts and enumeration, not TypeNode.Project values.
+    /// </summary>
+    public List<string> Projects { get; init; } = [];
+
     /// <summary>All type nodes in the graph.</summary>
     public List<TypeNode> Nodes { get; init; } = [];
 

@@ -13,8 +13,9 @@ public class GraphBuilder
     /// </summary>
     /// <param name="nodes">Extracted type nodes.</param>
     /// <param name="projectDeps">Project-to-project dependency map.</param>
+    /// <param name="projectNames">Optional authoritative project names from solution file.</param>
     /// <returns>A populated SolutionGraph.</returns>
-    public SolutionGraph Build(List<TypeNode> nodes, Dictionary<string, List<string>> projectDeps)
+    public SolutionGraph Build(List<TypeNode> nodes, Dictionary<string, List<string>> projectDeps, List<string>? projectNames = null)
     {
         var graph = new BidirectionalGraph<TypeNode, TaggedEdge<TypeNode, string>>();
         var edges = new List<RelationshipEdge>();
@@ -93,6 +94,7 @@ public class GraphBuilder
 
         return new SolutionGraph
         {
+            Projects = projectNames ?? nodes.Select(n => n.Project).Distinct().OrderBy(p => p).ToList(),
             Nodes = nodes,
             Edges = edges,
             GodNodes = godNodes,

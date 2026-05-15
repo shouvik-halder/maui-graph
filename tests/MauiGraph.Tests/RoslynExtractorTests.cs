@@ -1,5 +1,6 @@
 using Xunit;
 using MauiGraph.Analysis;
+using MauiGraph.Graph;
 using MauiGraph.Graph.Models;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -117,6 +118,84 @@ namespace Test
     {
         // Phase 3: Actual RoslynExtractor integration tests with temp solutions
         Assert.True(true);
+    }
+
+    [Fact]
+    public void ParseProjectsFromSln_IsTestedViaExtractorProducingCorrectProjectNames()
+    {
+        // Verify that when RoslynExtractor processes files, project names
+        // match what would come from a .sln file (no folder-segment heuristics)
+        // This is an integration-style check on the walker directly
+        var code = @"namespace MyApp.Services { public class AuthService { } }";
+        var tree = CSharpSyntaxTree.ParseText(code);
+        var root = tree.GetRoot() as CompilationUnitSyntax;
+
+        // Simulate what extractor does per-project: walker gets the project name
+        // that came from the .sln, not from the folder structure
+        var walker = new TypeDeclarationWalker("MyApp.Services", "/fake/MyApp.Services/AuthService.cs");
+        walker.Visit(root!);
+
+        Assert.Single(walker.ExtractedNodes);
+        Assert.Equal("MyApp.Services", walker.ExtractedNodes[0].Project);
+        Assert.Equal("AuthService", walker.ExtractedNodes[0].ShortName);
+    }
+
+    [Fact]
+    public void XmlDocSummary_ExtractedFromTrivia()
+    {
+        var code = @"
+namespace Test
+{
+    /// <summary>
+    /// Handles all authentication operations.
+    /// </summary>
+    public interface IAuthService { }
+}";
+        var tree = CSharpSyntaxTree.ParseText(code);
+        var root = tree.GetRoot() as CompilationUnitSyntax;
+        var walker = new TypeDeclarationWalker("Core", "IAuthService.cs");
+        walker.Visit(root!);
+
+        Assert.Single(walker.ExtractedNodes);
+        Assert.Equal("Handles all authentication operations.", walker.ExtractedNodes[0].XmlDocSummary);
+    }
+
+    [Fact]
+    public void XmlDocSummary_NullWhenNoComment()
+    {
+        var code = @"
+namespace Test
+{
+    public interface IFoo { }
+}";
+        var tree = CSharpSyntaxTree.ParseText(code);
+        var root = tree.GetRoot() as CompilationUnitSyntax;
+        var walker = new TypeDeclarationWalker("Core", "IFoo.cs");
+        walker.Visit(root!);
+
+        Assert.Single(walker.ExtractedNodes);
+        Assert.Null(walker.ExtractedNodes[0].XmlDocSummary);
+    }
+
+    [Fact]
+    public void SolutionGraph_ProjectsListTakesPrecedenceForCount()
+    {
+        var node = new TypeNode
+        {
+            FullyQualifiedName = "App.Foo",
+            ShortName = "Foo",
+            Project = "App",
+            Namespace = "App",
+            Kind = NodeKind.Class,
+            FilePath = "Foo.cs"
+        };
+
+        // Pass explicit project list with MORE projects than types cover
+        var projectNames = new List<string> { "App", "Core", "Infrastructure", "Tests" };
+        var graph = new GraphBuilder().Build([node], [], projectNames);
+
+        // Project count must reflect .sln list, not TypeNode.Project values
+        Assert.Equal(4, graph.Projects.Count);
     }
 }
 

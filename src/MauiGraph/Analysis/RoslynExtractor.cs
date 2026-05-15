@@ -2,7 +2,6 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Spectre.Console;
-using System.Xml.Linq;
 using MauiGraph.Graph.Models;
 
 namespace MauiGraph.Analysis;
@@ -15,7 +14,7 @@ public class RoslynExtractor
     private static readonly string[] SkipNamespacePrefixes = ["System", "Microsoft"];
 
     /// <summary>
-    /// Extracts all types from the solution asynchronously.
+    /// Extracts all types from the solution using project paths from the .sln file.
     /// </summary>
     /// <param name="solutionPath">Path to the .sln file.</param>
     /// <returns>List of extracted TypeNode instances.</returns>
@@ -25,63 +24,100 @@ public class RoslynExtractor
         var diagnostics = new List<string>();
         var solutionDir = Path.GetDirectoryName(solutionPath) ?? "";
 
+        // Parse project list directly from .sln - this is the authoritative source
+        var projectMap = ParseProjectsFromSln(solutionPath, solutionDir);
+
+        foreach (var (projectName, csprojPath) in projectMap)
+        {
+            // Skip test projects
+            if (projectName.Contains("Tests", StringComparison.OrdinalIgnoreCase) ||
+                projectName.Contains("Test.", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var projectDir = Path.GetDirectoryName(csprojPath);
+            if (projectDir == null || !Directory.Exists(projectDir))
+            {
+                diagnostics.Add($"Project directory not found for {projectName}: {csprojPath}");
+                continue;
+            }
+
+            var csFiles = Directory.GetFiles(projectDir, "*.cs", SearchOption.AllDirectories)
+                .Where(f =>
+                    !f.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar) &&
+                    !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar) &&
+                    !f.Contains(Path.AltDirectorySeparatorChar + "bin" + Path.AltDirectorySeparatorChar) &&
+                    !f.Contains(Path.AltDirectorySeparatorChar + "obj" + Path.AltDirectorySeparatorChar))
+                .ToList();
+
+            foreach (var file in csFiles)
+            {
+                try
+                {
+                    var code = File.ReadAllText(file);
+                    var tree = CSharpSyntaxTree.ParseText(code);
+                    var root = tree.GetRoot() as CompilationUnitSyntax;
+                    if (root == null) continue;
+
+                    var walker = new TypeDeclarationWalker(projectName, file);
+                    walker.Visit(root);
+                    allNodes.AddRange(walker.ExtractedNodes);
+                }
+                catch (Exception ex)
+                {
+                    diagnostics.Add($"Error parsing {file}: {ex.Message}");
+                }
+            }
+        }
+
+        if (diagnostics.Count > 0)
+            AnsiConsole.MarkupLine($"[yellow]⚠ {diagnostics.Count} parsing diagnostic(s)[/]");
+
+        await Task.CompletedTask;
+        return allNodes;
+    }
+
+    /// <summary>
+    /// Parses all project entries from a .sln file.
+    /// Returns a dictionary of project name -> absolute .csproj path.
+    /// Skips solution folders (no .csproj extension).
+    /// </summary>
+    private static Dictionary<string, string> ParseProjectsFromSln(string solutionPath, string solutionDir)
+    {
+        var projects = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
         try
         {
-            // Find all .cs files under solution directory
-            var allCsFiles = Directory.GetFiles(solutionDir, "*.cs", SearchOption.AllDirectories);
-
-            // Group by project (folder structure)
-            var filesByProject = allCsFiles
-                .Where(f => !f.Contains("/bin/") && !f.Contains("/obj/") && !f.Contains("\\bin\\") && !f.Contains("\\obj\\"))
-                .GroupBy(f =>
-                {
-                    var rel = Path.GetRelativePath(solutionDir, f);
-                    var parts = rel.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                    return parts.Length > 0 ? parts[0] : "Unknown";
-                });
-
-            foreach (var projectGroup in filesByProject)
+            foreach (var line in File.ReadAllLines(solutionPath))
             {
-                var projectName = projectGroup.Key;
+                if (!line.TrimStart().StartsWith("Project(")) continue;
 
-                // Skip test projects
-                if (projectName.Contains("Tests") || projectName.Contains("Shared"))
+                var match = System.Text.RegularExpressions.Regex.Match(
+                    line,
+                    @"Project\(""[^""]+""\)\s*=\s*""([^""]+)"",\s*""([^""]+)""");
+
+                if (!match.Success) continue;
+
+                var projectName = match.Groups[1].Value.Trim();
+                var relativePath = match.Groups[2].Value.Trim();
+
+                // Skip solution folders and non-.csproj entries
+                if (!relativePath.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
                     continue;
 
-                foreach (var file in projectGroup)
-                {
-                    try
-                    {
-                        var code = File.ReadAllText(file);
-                        var tree = CSharpSyntaxTree.ParseText(code);
-                        var root = tree.GetRoot() as CompilationUnitSyntax;
-                        if (root == null) continue;
-
-                        var walker = new TypeDeclarationWalker(projectName, file);
-                        walker.Visit(root);
-
-                        allNodes.AddRange(walker.ExtractedNodes);
-                    }
-                    catch (Exception ex)
-                    {
-                        diagnostics.Add($"Error parsing {file}: {ex.Message}");
-                    }
-                }
+                var normalizedRelativePath = relativePath
+                    .Replace('\\', Path.DirectorySeparatorChar)
+                    .Replace('/', Path.DirectorySeparatorChar);
+                var fullPath = Path.GetFullPath(Path.Combine(solutionDir, normalizedRelativePath));
+                if (File.Exists(fullPath))
+                    projects[projectName] = fullPath;
             }
         }
         catch (Exception ex)
         {
-            diagnostics.Add($"Error processing solution: {ex.Message}");
+            AnsiConsole.MarkupLine($"[yellow]⚠ Could not parse .sln project list: {ex.Message}[/]");
         }
 
-        // Print diagnostic warnings if any
-        if (diagnostics.Count > 0)
-        {
-            AnsiConsole.MarkupLine($"[yellow]⚠ {diagnostics.Count} parsing diagnostic(s)[/]");
-        }
-
-        await Task.CompletedTask;
-        return allNodes;
+        return projects;
     }
 }
 
@@ -135,7 +171,8 @@ internal class TypeDeclarationWalker : CSharpSyntaxWalker
             FilePath = _filePath,
             Implements = [],
             InheritsFrom = [],
-            ConstructorDependencies = []
+            ConstructorDependencies = [],
+            XmlDocSummary = ExtractXmlDocSummary(node)
         };
 
         ExtractedNodes.Add(typeNode);
@@ -178,7 +215,8 @@ internal class TypeDeclarationWalker : CSharpSyntaxWalker
             FilePath = _filePath,
             Implements = implements,
             InheritsFrom = inheritsFrom,
-            ConstructorDependencies = constructorDeps
+            ConstructorDependencies = constructorDeps,
+            XmlDocSummary = ExtractXmlDocSummary(node)
         };
 
         ExtractedNodes.Add(typeNode);
@@ -277,5 +315,38 @@ internal class TypeDeclarationWalker : CSharpSyntaxWalker
             RecordDeclarationSyntax => NodeKind.Record,
             _ => NodeKind.Class
         };
+    }
+
+    /// <summary>
+    /// Extracts the text content of the XML summary doc comment from syntax trivia.
+    /// Works without a semantic model by reading leading trivia directly.
+    /// Returns null if no summary comment is found.
+    /// </summary>
+    private static string? ExtractXmlDocSummary(SyntaxNode node)
+    {
+        var trivia = node.GetLeadingTrivia()
+            .FirstOrDefault(t => t.IsKind(SyntaxKind.SingleLineDocumentationCommentTrivia)
+                              || t.IsKind(SyntaxKind.MultiLineDocumentationCommentTrivia));
+
+        if (trivia == default) return null;
+
+        var xml = trivia.ToString();
+        if (string.IsNullOrWhiteSpace(xml)) return null;
+
+        // Extract content between <summary> and </summary>
+        var start = xml.IndexOf("<summary>", StringComparison.OrdinalIgnoreCase);
+        var end = xml.IndexOf("</summary>", StringComparison.OrdinalIgnoreCase);
+
+        if (start < 0 || end < 0 || end <= start) return null;
+
+        var raw = xml.Substring(start + "<summary>".Length, end - start - "<summary>".Length);
+
+        // Strip leading /// and whitespace from each line
+        var lines = raw.Split('\n')
+            .Select(l => l.TrimStart().TrimStart('/').Trim())
+            .Where(l => !string.IsNullOrWhiteSpace(l));
+
+        var summary = string.Join(" ", lines).Trim();
+        return string.IsNullOrWhiteSpace(summary) ? null : summary;
     }
 }
