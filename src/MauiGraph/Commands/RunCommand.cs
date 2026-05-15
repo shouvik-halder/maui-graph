@@ -74,6 +74,14 @@ public class RunCommand
                 reporter.Write(outputPath);
                 task5.Increment(100);
 
+                var task6 = ctx.AddTask("[green]Writing Copilot context[/]");
+                var githubDir = Path.Combine(_root.FullName, ".github");
+                var copilotPath = Path.Combine(githubDir, "copilot-instructions.md");
+                Directory.CreateDirectory(githubDir);
+                var contextWriter = new CopilotContextWriter(solutionGraph);
+                contextWriter.Write(copilotPath);
+                task6.Increment(100);
+
                 await Task.CompletedTask;
             });
 
@@ -144,6 +152,7 @@ public class RunCommand
         var reportPath = Path.Combine(_root.FullName, config.OutputFolder, "GRAPH_REPORT.md");
         AnsiConsole.WriteLine();
         AnsiConsole.MarkupLine($"[bold green]✓ Report written to[/] [blue]{reportPath}[/]");
+        AnsiConsole.MarkupLine($"[bold green]✓ Copilot context written to[/] [blue].github/copilot-instructions.md[/]");
     }
 }
 

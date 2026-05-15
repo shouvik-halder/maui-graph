@@ -63,6 +63,20 @@ tests/MauiGraph.Tests/     Unit tests
 - Clear, structured knowledge graph output
 - Optional semantic AI enrichment
 
+## Copilot Integration
+
+After running `mauigraph`, your `.github/copilot-instructions.md` is automatically updated.
+GitHub Copilot loads this file into every chat session — giving it complete context of your
+solution's architecture, interface registry, and DI wiring without any manual pasting.
+
+**What Copilot gains:**
+- Which interfaces exist and what implements them
+- Full constructor dependency map (DI wiring)
+- Project ownership of every type
+- Detected architectural patterns and naming conventions
+
+Re-run `mauigraph` whenever you add new interfaces, refactor projects, or change DI wiring.
+
 ## License
 
 MIT

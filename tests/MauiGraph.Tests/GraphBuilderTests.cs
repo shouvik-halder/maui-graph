@@ -99,4 +99,62 @@ public class GraphBuilderTests
         Assert.Single(clusters);
         Assert.True(clusters.ContainsKey("App"));
     }
+
+    [Fact]
+    public void CopilotContextWriter_WritesInterfaceRegistry()
+    {
+        var iFoo = new TypeNode { FullyQualifiedName = "App.IFoo", ShortName = "IFoo", Project = "Core", Namespace = "App", Kind = NodeKind.Interface, FilePath = "IFoo.cs" };
+        var fooImpl = new TypeNode { FullyQualifiedName = "App.FooImpl", ShortName = "FooImpl", Project = "Services", Namespace = "App", Kind = NodeKind.Class, FilePath = "FooImpl.cs", Implements = ["IFoo"] };
+
+        var graph = new GraphBuilder().Build([iFoo, fooImpl], []);
+        var writer = new MauiGraph.Reporting.CopilotContextWriter(graph);
+
+        var outputPath = Path.Combine(Path.GetTempPath(), $"copilot-test-{Guid.NewGuid()}.md");
+        writer.Write(outputPath);
+
+        var content = File.ReadAllText(outputPath);
+        Assert.Contains("IFoo", content);
+        Assert.Contains("FooImpl", content);
+        Assert.Contains("AUTO-GENERATED", content);
+        Assert.True(content.Length < 24000);
+
+        File.Delete(outputPath);
+    }
+
+    [Fact]
+    public void CopilotContextWriter_ListsUnimplementedInterfaces()
+    {
+        var iOrphan = new TypeNode { FullyQualifiedName = "App.IOrphan", ShortName = "IOrphan", Project = "Core", Namespace = "App", Kind = NodeKind.Interface, FilePath = "IOrphan.cs" };
+
+        var graph = new GraphBuilder().Build([iOrphan], []);
+        var writer = new MauiGraph.Reporting.CopilotContextWriter(graph);
+
+        var outputPath = Path.Combine(Path.GetTempPath(), $"copilot-test-{Guid.NewGuid()}.md");
+        writer.Write(outputPath);
+
+        var content = File.ReadAllText(outputPath);
+        Assert.Contains("IOrphan", content);
+        Assert.Contains("no implementations found", content);
+
+        File.Delete(outputPath);
+    }
+
+    [Fact]
+    public void CopilotContextWriter_WritesDependencyMap()
+    {
+        var iAuth = new TypeNode { FullyQualifiedName = "Core.IAuth", ShortName = "IAuth", Project = "Core", Namespace = "Core", Kind = NodeKind.Interface, FilePath = "IAuth.cs" };
+        var loginVm = new TypeNode { FullyQualifiedName = "App.LoginViewModel", ShortName = "LoginViewModel", Project = "App", Namespace = "App", Kind = NodeKind.Class, FilePath = "LoginViewModel.cs", ConstructorDependencies = ["IAuth"] };
+
+        var graph = new GraphBuilder().Build([iAuth, loginVm], []);
+        var writer = new MauiGraph.Reporting.CopilotContextWriter(graph);
+
+        var outputPath = Path.Combine(Path.GetTempPath(), $"copilot-test-{Guid.NewGuid()}.md");
+        writer.Write(outputPath);
+
+        var content = File.ReadAllText(outputPath);
+        Assert.Contains("LoginViewModel", content);
+        Assert.Contains("IAuth", content);
+
+        File.Delete(outputPath);
+    }
 }

@@ -72,7 +72,9 @@ obj/Debug/net8.0/osx-arm64/
  MauiGraph.AssemblyInfo.cs
  MauiGraph.GlobalUsings.g.cs
 Program.cs
-Reporting/MarkdownReporter.cs
+Reporting/
+ CopilotContextWriter.cs
+ MarkdownReporter.cs
 
 [metadataReferences]
 <NUGET>/
